@@ -37,6 +37,8 @@ export class Recorder {
     this.selector = new FrameSelector({ intervalMs, maxFrames: CONFIG.maxFrames });
     this.bufs = null; this.width = this.height = null;
     this.pending = 0; this.saved = 0; this.failure = null;
+    this.queue = []; this.encoding = 0;              // frames waiting for / being encoded (see _pump)
+    this.firstCaptureAt = 0; this.lastSaveAt = 0;
     this.source = source; this.stopPromise = null; this.durationMs = durationMs;
     this.cropFrac = crop;          // {fw, fh, zoom}: digital zoom, fixed for the whole recording
     this.crop = null; this.fullW = this.fullH = null;
@@ -78,11 +80,24 @@ export class Recorder {
     if (this.selector.done) { this.stop('max'); return; }
     // timer: stop once every target up to the set duration has its frame (measured camera time, not a JS timer)
     if (this.durationMs > 0 && this.selector.nextIndex * this.selector.intervalMs > this.durationMs + 1e-6) { this.stop('duration'); return; }
-    this.onUpdate({ elapsedMs: this.selector.prevR, selected: this.selector.nextIndex, saved: this.saved });
+    this.onUpdate({ elapsedMs: this.selector.prevR, selected: this.selector.nextIndex, saved: this.saved, backlog: this._backlog() });
+  }
+
+  /** Share of the memory budget used by frames waiting to be saved (0..1): above ~0.5 the phone is falling behind. */
+  _backlog() { return this.width ? this.pending * this.width * this.height * 4 / this._budget() : 0; }
+
+  /** Memory allowed for frames that wait to be encoded (bytes). */
+  _budget() {
+    const gb = typeof navigator !== 'undefined' && navigator.deviceMemory;
+    const mb = gb > 0 ? Math.min(CONFIG.pendingMemoryMaxMB, Math.max(CONFIG.pendingMemoryMinMB, gb * CONFIG.pendingMemoryPerGB))
+      : CONFIG.pendingMemoryMB;
+    return mb * 1024 * 1024;
   }
 
   _capture(sel) {
-    if (this.pending >= CONFIG.maxPendingEncodes) { this.stop('overload'); return; }
+    const frameBytes = this.width * this.height * 4;
+    // never fewer than 2 waiting frames, so even a huge picture can be recorded at a relaxed interval
+    if (this.pending >= 2 && (this.pending + 1) * frameBytes > this._budget()) { this.stop('overload'); return; }
     // synchronous pixel copy: from here on the image is independent of the live buffers
     const snap = makeCanvas(this.width, this.height);
     snap.ctx.drawImage(sel.frame.buf.canvas, 0, 0);
@@ -90,11 +105,27 @@ export class Recorder {
       index: sel.index, targetMs: sel.targetMs, actualMs: sel.actualMs, deviationMs: sel.deviationMs,
       gapMs: sel.gapMs, duplicate: sel.duplicate, suspect: sel.suspect, width: this.width, height: this.height,
     };
+    if (!this.firstCaptureAt) this.firstCaptureAt = performance.now();
     this.pending++;
-    this.chain = this.chain.then(() => this._encodeAndSave(snap.canvas, rec)).catch((e) => this._fail(e));
+    this.queue.push({ canvas: snap.canvas, rec });
+    this._pump();
   }
 
-  async _encodeAndSave(canvas, rec) {
+  // Encode up to CONFIG.encodeParallel frames at once; each frame's pixels are released as soon as it is encoded.
+  // Storage writes stay one after another (this.chain). `pending` counts frames until they are SAVED.
+  _pump() {
+    while (this.encoding < CONFIG.encodeParallel && this.queue.length && !this.failure) {
+      const job = this.queue.shift();
+      this.encoding++;
+      this._encode(job.canvas).then((blobs) => {
+        this.encoding--;
+        this.chain = this.chain.then(() => this._save(blobs, job.rec)).catch((e) => this._fail(e));
+        this._pump();
+      }, (e) => { this.encoding--; this._fail(e); });
+    }
+  }
+
+  async _encode(canvas) {
     const full = await toBlob(canvas, 'image/jpeg', CONFIG.jpegQuality);
     if (!full) throw new Error('encode failed');
     const tw = Math.min(CONFIG.thumbWidth, canvas.width);
@@ -103,10 +134,15 @@ export class Recorder {
     t.ctx.drawImage(canvas, 0, 0, tw, th);
     const thumb = await toBlob(t.canvas, 'image/jpeg', 0.75);
     release(t.canvas); release(canvas);
+    if (!thumb) throw new Error('encode failed');
+    return { full, thumb };
+  }
+
+  async _save({ full, thumb }, rec) {
     const [imgBuf, thumbBuf] = await Promise.all([full.arrayBuffer(), thumb.arrayBuffer()]);
     await store.putFrame({ ...rec, thumb: thumbBuf }, { index: rec.index, data: imgBuf });
-    this.saved++; this.pending--;
-    this.onUpdate({ elapsedMs: this.selector.prevR, selected: this.selector.nextIndex, saved: this.saved });
+    this.saved++; this.pending--; this.lastSaveAt = performance.now();
+    this.onUpdate({ elapsedMs: this.selector.prevR, selected: this.selector.nextIndex, saved: this.saved, backlog: this._backlog() });
   }
 
   _fail(err) {
@@ -118,7 +154,19 @@ export class Recorder {
     if (!this.recording) return Promise.resolve(this.session);
     this.recording = false;
     this.stopPromise = (async () => {
+      // wait until every kept frame is encoded and saved (or saving failed)
+      while (this.pending > 0 && !this.failure) {
+        try { await this.chain; } catch (_) {}
+        if (this.pending > 0 && !this.failure) await new Promise((r) => setTimeout(r, 30));
+      }
       try { await this.chain; } catch (_) {}
+      // too slow: how many photos per second this phone really saved over the whole recording (all of them are
+      // saved by now), to suggest an interval it can manage
+      if (reason === 'overload' && this.firstCaptureAt && this.lastSaveAt > this.firstCaptureAt && this.saved > 1) {
+        this.session.saveRate = this.saved / ((this.lastSaveAt - this.firstCaptureAt) / 1000);
+      }
+      for (const j of this.queue) release(j.canvas);
+      this.queue = [];
       const clean = reason === 'user' || reason === 'max' || reason === 'duration';
       const s = this.session;
       s.status = clean && !this.failure ? 'stopped' : 'interrupted';

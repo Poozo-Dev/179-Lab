@@ -27,7 +27,14 @@ const el = {
 
 const flagText = (x) => t('flag.' + x);
 // why the recording stopped (null = normal stop, nothing to report)
-const stopText = (reason) => (reason && !['user', 'max', 'duration'].includes(reason) ? t('stop.' + reason) : null);
+const stopText = (reason, session) => {
+  if (!reason || ['user', 'max', 'duration'].includes(reason)) return null;
+  if (reason === 'overload' && session && session.saveRate > 0) {      // suggest an interval this phone can manage
+    const iv = Math.ceil(1.25 / session.saveRate * 20) / 20;            // 25 % headroom, rounded up to 0.05 s
+    return t('stop.overloadRate', { rate: session.saveRate.toFixed(1), iv: iv.toFixed(2) });
+  }
+  return t('stop.' + reason);
+};
 const U = (unit) => t('u.' + unit);
 const TS_KEY = {                     // stored English names of the timestamp source -> translated text
   'VideoFrame.timestamp (camera capture clock)': 'ts.processor',
@@ -67,7 +74,7 @@ function renderGallery(keepScroll) {
 
   const q = assessQuality(frames, session.stats, { toleranceMs: session.toleranceMs, gapFactor: session.gapFactor, intervalMs: session.intervalMs });
   const problems = [...q.problems];
-  const stopMsg = stopText(session.stopReason);
+  const stopMsg = stopText(session.stopReason, session);
   if (stopMsg) problems.unshift(stopMsg);
   if (notice) problems.unshift(notice);
   if (!frames.length) problems.unshift(t('g.noFrames'));

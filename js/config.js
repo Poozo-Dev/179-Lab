@@ -1,7 +1,7 @@
 // config.js — the only place a teacher/developer needs to touch to change behaviour.
 import { DEFAULTS } from './timing.js';
 
-export const APP_VERSION = '1.10.2 (2026-11-25)';   // shown under "Settings"; bump when deploying
+export const APP_VERSION = '1.10.3 (2026-12-03)';   // shown under "Settings"; bump when deploying
 
 export const CONFIG = {
   ...DEFAULTS,                       // intervalMs, toleranceMs, gapFactor, maxFrames (see timing.js)
@@ -23,5 +23,10 @@ export const CONFIG = {
   // Fallback (requestVideoFrameCallback) path only: if our callback runs this much later than the
   // frame was presented, the canvas may already show a NEWER frame than the timestamp describes.
   lateCallbackMs: 25,
-  maxPendingEncodes: 10,             // abort recording if the phone cannot encode/save fast enough
+  // Saving pipeline. Kept frames wait in memory (4 bytes per pixel) until encoded to JPEG. Up to `encodeParallel`
+  // encodes run at once (phones have several cores). If the waiting frames would exceed the memory budget, the
+  // recording stops cleanly instead of crashing the browser. Budget: pendingMemoryMB, or per GB of phone RAM
+  // where the browser reports it (navigator.deviceMemory), within the min/max limits.
+  encodeParallel: 3,
+  pendingMemoryMB: 192, pendingMemoryPerGB: 48, pendingMemoryMinMB: 96, pendingMemoryMaxMB: 384,
 };

@@ -244,8 +244,9 @@ setInterval(() => {
   if (fps > 0) el.rate.textContent = (v.videoWidth ? `${v.videoWidth}×${v.videoHeight} · ` : '') + `${fps.toFixed(1)} ${t('u.fps')}`;
 }, 500);
 
-function onRecUpdate({ elapsedMs, selected }) {
-  setHud('cam.rec', { s: (elapsedMs / 1000).toFixed(1), n: selected }, true);
+function onRecUpdate({ elapsedMs, selected, backlog }) {
+  // backlog > 0.5: photos are waiting to be saved faster than the phone saves them -> warn before it must stop
+  setHud(backlog > 0.5 ? 'cam.recSlow' : 'cam.rec', { s: (elapsedMs / 1000).toFixed(1), n: selected }, true);
 }
 
 // ---------- level overlay (phone motion sensors) ----------

@@ -193,6 +193,10 @@ change appears the **second** time the app is opened. No version number has to b
   invalidates it.
 * Recording is stopped (not paused) if the app goes to the background, the screen locks, the camera is taken by
   another app, or the phone is rotated. Frames captured until then are kept and the gallery says what happened.
+* Very short intervals (below 0.1 s) need a fast phone: every kept frame is a full-resolution JPEG. Slower phones
+  encode up to 3 photos at once and may buffer about 2–5 s of frames in memory (scaled to the phone's RAM). If saving
+  still falls behind, the recording indicator shows ⚠ and the recording stops safely; the gallery then names the
+  shortest interval that phone managed.
 * Only one experiment is kept at a time. Maximum 100 frames per recording (`maxFrames`).
 * Safari may delete website data of sites not visited for 7 days *unless the app was added to the Home Screen*.
   Save important images to the phone's photo library right after the experiment.
