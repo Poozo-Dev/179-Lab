@@ -6,7 +6,7 @@
 // synchronously into a private snapshot canvas, encoded to JPEG and written to IndexedDB.
 // Only ~2 full frames + a few snapshots are ever in memory; everything else goes to disk.
 
-import { FrameSelector } from './timing.js';
+import { FrameSelector, AllFramesSelector } from './timing.js';
 import { CONFIG } from './config.js';
 import { cropRect } from './geometry.js';
 import * as store from './store.js';
@@ -32,9 +32,12 @@ export class Recorder {
    * chained after them. Resolves when that storage preparation is done (rejects if it failed).
    * `camera` = cameraInfo() at start, `sensorTiltDeg` = level reading at start (or null).
    */
-  start({ intervalMs, toleranceMs, source, camera = null, sensorTiltDeg = null, durationMs = 0, crop = null }) {
+  start({ intervalMs, toleranceMs, source, camera = null, sensorTiltDeg = null, durationMs = 0, crop = null, maxRate = false }) {
     if (this.recording) return Promise.resolve();
-    this.selector = new FrameSelector({ intervalMs, maxFrames: CONFIG.maxFrames });
+    // maxRate: keep every camera frame (no interval grid), with a larger frame cap
+    this.selector = maxRate ? new AllFramesSelector({ maxFrames: CONFIG.maxFramesMax })
+      : new FrameSelector({ intervalMs, maxFrames: CONFIG.maxFrames });
+    if (maxRate) intervalMs = 0;
     this.bufs = null; this.width = this.height = null;
     this.pending = 0; this.saved = 0; this.failure = null;
     this.queue = []; this.encoding = 0;              // frames waiting for / being encoded (see _pump)
@@ -44,7 +47,7 @@ export class Recorder {
     this.crop = null; this.fullW = this.fullH = null;
     this.session = {
       id: Date.now(), createdAt: new Date().toISOString(), status: 'recording', stopReason: null,
-      intervalMs, toleranceMs, gapFactor: CONFIG.gapFactor, durationMs,
+      intervalMs, toleranceMs, gapFactor: CONFIG.gapFactor, durationMs, maxRate,
       sourceMode: source.mode, timeSource: source.timeSource, camera, sensorTiltDeg,
       width: null, height: null, stats: null, frameCount: 0, userAgent: navigator.userAgent,
     };
@@ -79,7 +82,9 @@ export class Recorder {
     for (const sel of picked) this._capture(sel);
     if (this.selector.done) { this.stop('max'); return; }
     // timer: stop once every target up to the set duration has its frame (measured camera time, not a JS timer)
-    if (this.durationMs > 0 && this.selector.nextIndex * this.selector.intervalMs > this.durationMs + 1e-6) { this.stop('duration'); return; }
+    const timeUp = this.selector.intervalMs > 0 ? this.selector.nextIndex * this.selector.intervalMs > this.durationMs + 1e-6
+      : this.selector.prevR >= this.durationMs - 1e-6;              // Max mode: stop at the first frame at/after the set time
+    if (this.durationMs > 0 && timeUp) { this.stop('duration'); return; }
     this.onUpdate({ elapsedMs: this.selector.prevR, selected: this.selector.nextIndex, saved: this.saved, backlog: this._backlog() });
   }
 

@@ -160,3 +160,17 @@ test('irregular frames with a dropped stretch: gap flagged, note about dropped f
   assert.ok(q.notes.some((n) => /dropped/.test(n)));
   assert.ok(out.every((s, i) => i === 0 || s.actualMs > out[i - 1].actualMs || s.duplicate));
 });
+
+test('Max mode keeps every camera frame with its own time; gaps still flagged; cap respected', async () => {
+  const { AllFramesSelector } = await import('../js/timing.js');
+  const sel = new AllFramesSelector({ maxFrames: 5 });
+  const ts = [1000, 1033, 1067, 1167, 1200, 1233, 1267];           // one gap (3 periods) after 1067
+  const out = ts.flatMap((t) => sel.push({ tsMs: t }));
+  assert.equal(out.length, 5); assert.equal(sel.done, true);
+  assert.deepEqual(out.map((s) => s.actualMs), [0, 33, 67, 167, 200]);
+  assert.ok(out.every((s) => s.deviationMs === 0 && s.targetMs === s.actualMs));
+  assert.deepEqual(sel.push({ tsMs: 1300 }), []);                   // cap reached
+  const q = assessQuality(out, sel.stats(), { toleranceMs: 16, gapFactor: 1.5, intervalMs: 0 });
+  assert.deepEqual(q.perFrame.map((f) => f.includes('gap')), [false, false, false, true, false]);
+  assert.equal(new AllFramesSelector().push({ tsMs: NaN }).length, 0);
+});

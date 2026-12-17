@@ -1,12 +1,13 @@
 // config.js — the only place a teacher/developer needs to touch to change behaviour.
 import { DEFAULTS } from './timing.js';
 
-export const APP_VERSION = '1.10.3 (2026-12-03)';   // shown under "Settings"; bump when deploying
+export const APP_VERSION = '1.11.0 (2026-12-17)';   // shown under "Settings"; bump when deploying
 
 export const CONFIG = {
   ...DEFAULTS,                       // intervalMs, toleranceMs, gapFactor, maxFrames (see timing.js)
   intervalPresetsMs: [100, 200, 300],
   minIntervalMs: 50,
+  maxFramesMax: 300,                 // frame cap in "Max" mode (every camera frame kept)
   maxIntervalMs: 5000,
   toleranceFraction: 0.1,            // a frame is flagged when it is more than 10 % of the interval off its target time
   // Requested camera mode, tried in this order (see frame-source.js). The phone may still choose differently;

@@ -141,6 +141,36 @@ export function alignmentNote(intervalMs, periodMs) {
   return t('q.align', { iv: s(intervalMs), n: n.toFixed(2), half: (periodMs / 2).toFixed(1), lo: s(lo), hi: s(hi) });
 }
 
+/**
+ * "Max" mode: keep EVERY camera frame (whatever rate the camera really delivers). Same interface as
+ * FrameSelector. There is no grid of target times: each frame's target is its own measured time (deviation 0),
+ * `gapMs` is the time since the previous frame, so dropped camera frames still show up as gaps.
+ */
+export class AllFramesSelector {
+  constructor({ maxFrames = DEFAULTS.maxFrames } = {}) {
+    this.maxFrames = maxFrames; this.intervalMs = 0;
+    this.t0 = null; this.prev = null; this.prevR = 0; this.nextIndex = 0;
+    this.frameIntervals = []; this.nonMonotonic = 0; this.framesSeen = 0;
+  }
+  get done() { return this.nextIndex >= this.maxFrames; }
+  push(frame) {
+    if (this.done) return [];
+    if (!Number.isFinite(frame.tsMs)) { this.nonMonotonic++; return []; }
+    let r = 0, gap = 0;
+    if (this.t0 === null) this.t0 = frame.tsMs;
+    else {
+      r = frame.tsMs - this.t0;
+      if (!(r > this.prevR)) { this.nonMonotonic++; return []; }
+      gap = r - this.prevR; this.frameIntervals.push(gap);
+    }
+    this.framesSeen++;
+    const sel = { index: this.nextIndex++, targetMs: r, actualMs: r, deviationMs: 0, gapMs: gap, duplicate: false, suspect: !!frame.suspect, frame };
+    this.prev = frame; this.prevR = r;
+    return [sel];
+  }
+  stats() { return { framesSeen: this.framesSeen, ...intervalStats(this.frameIntervals), nonMonotonic: this.nonMonotonic }; }
+}
+
 /** Running camera-rate estimate for the live preview (no selection involved). */
 export class RateEstimator {
   constructor(window = 31) { this.window = window; this.last = null; this.iv = []; }

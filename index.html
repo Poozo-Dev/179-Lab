@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="app-version" content="1.10.3">   <!-- = APP_VERSION in js/config.js (tests/sw.test.js checks) -->
+  <meta name="app-version" content="1.11.0">   <!-- = APP_VERSION in js/config.js (tests/sw.test.js checks) -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0f14">
   <meta name="mobile-web-app-capable" content="yes">
@@ -84,6 +84,17 @@
       <h2 data-i18n="g.measurements">Measurements</h2>
       <p id="m-status" class="muted small"></p>
       <p id="m-rest" class="small rest-line" hidden></p>
+      <div class="m-opts">
+        <label class="chk"><input type="checkbox" id="opt-zero"> <span data-i18n="m.zeroLbl">Start from the first frame</span></label>
+        <p id="m-zero" class="small muted" hidden></p>
+        <label class="chk"><input type="checkbox" id="opt-err"> <span data-i18n="m.errLbl">Show measurement errors (±)</span></label>
+        <div id="err-box" class="err-box" hidden>
+          <label><span data-i18n="m.errMark">Marking precision ±</span> <input id="err-mark" type="number" inputmode="decimal" min="0" step="any"> <span data-i18n="u.px">px</span></label>
+          <label><span data-i18n="m.errD">Camera → ruler distance D</span> <input id="err-D" type="number" inputmode="decimal" min="0" step="any"> <span data-i18n="u.cm">cm</span></label>
+          <label><span data-i18n="m.errdD">Flight plane may differ from the ruler plane by ±ΔD</span> <input id="err-dD" type="number" inputmode="decimal" min="0" step="any"> <span data-i18n="u.cm">cm</span></label>
+          <p id="err-note" class="small muted"></p>
+        </div>
+      </div>
       <div class="tablewrap"><table id="m-table"></table></div>
       <div class="btns"><button id="btn-csv" class="btn" data-i18n="g.csv" disabled>Export CSV</button></div>
     </section>

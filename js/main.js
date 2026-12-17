@@ -32,6 +32,7 @@ const pref = {
   set(k, v) { try { localStorage.setItem('physlab.' + k, String(v)); } catch (_) {} },
 };
 let intervalMs = pref.get('interval', CONFIG.intervalMs);
+let maxRate = pref.get('maxRate', 0) === 1;      // "Max": keep every camera frame
 let countdownS = pref.get('countdown', 0);
 if (!(intervalMs >= CONFIG.minIntervalMs && intervalMs <= CONFIG.maxIntervalMs)) intervalMs = CONFIG.intervalMs;
 if (!CONFIG.countdownOptionsS.includes(countdownS)) countdownS = 0;
@@ -53,15 +54,21 @@ function renderInterval() {
   for (const ms of CONFIG.intervalPresetsMs) {
     const b = document.createElement('button');
     b.className = 'chip'; b.textContent = formatSeconds(ms).replace(/0+$/, '').replace(/\.$/, '.0') + ' ' + t('u.s');
-    b.setAttribute('aria-pressed', String(ms === intervalMs));
-    b.onclick = () => { intervalMs = ms; pref.set('interval', ms); renderInterval(); };
+    b.setAttribute('aria-pressed', String(!maxRate && ms === intervalMs));
+    b.onclick = () => { intervalMs = ms; maxRate = false; pref.set('interval', ms); pref.set('maxRate', 0); renderInterval(); };
     el.chips.append(b);
   }
+  const mx = document.createElement('button');                   // every frame the camera delivers
+  mx.className = 'chip'; mx.id = 'chip-max'; mx.textContent = t('cam.max');
+  mx.setAttribute('aria-pressed', String(maxRate));
+  mx.onclick = () => { maxRate = true; pref.set('maxRate', 1); renderInterval(); };
+  el.chips.append(mx);
   el.input.value = String(intervalMs / 1000);
+  el.input.closest('.custom').classList.toggle('inactive', maxRate);   // dimmed in Max mode; typing switches back
 }
 el.input.addEventListener('change', () => {
   const ms = Math.round(parseFloat(String(el.input.value).replace(',', '.')) * 1000);
-  if (ms >= CONFIG.minIntervalMs && ms <= CONFIG.maxIntervalMs) { intervalMs = ms; pref.set('interval', ms); }
+  if (ms >= CONFIG.minIntervalMs && ms <= CONFIG.maxIntervalMs) { intervalMs = ms; maxRate = false; pref.set('interval', ms); pref.set('maxRate', 0); }
   renderInterval();
 });
 function renderCountdownOptions() {
@@ -358,11 +365,13 @@ el.rec.onclick = async () => {
 
 function beginRecording() {
   if (!source || recorder.recording) return;
-  const toleranceMs = intervalMs * CONFIG.toleranceFraction;    // fixed rule: flag frames > 10 % of the interval off
+  // fixed rule: flag frames > 10 % of the interval off. Max mode has no target grid (deviation is always 0);
+  // its tolerance is half a camera frame, only used for the notes.
+  const toleranceMs = maxRate ? (rate.medianIntervalMs > 0 ? rate.medianIntervalMs : 33) / 2 : intervalMs * CONFIG.toleranceFraction;
   const vr = document.getElementById('cam-view').getBoundingClientRect();
   const vis = zoomMode() === 'crop' ? visibleFraction(vr.width, vr.height, el.video.videoWidth, el.video.videoHeight, cropZoom) : null;
   const crop = vis && (vis.fw < 1 || vis.fh < 1) ? { ...vis, zoom: cropZoom } : null;
-  const ready = recorder.start({ crop, intervalMs, toleranceMs, source, camera: cameraInfo(stream), sensorTiltDeg: sensorTilt(), durationMs: durationS * 1000 });
+  const ready = recorder.start({ crop, intervalMs, toleranceMs, source, camera: cameraInfo(stream), sensorTiltDeg: sensorTilt(), durationMs: durationS * 1000, maxRate });
   ready.then(() => store.requestPersistence(), () => {});   // a storage failure stops the recorder itself
   el.rec.classList.add('on'); el.rec.setAttribute('aria-label', t('cam.stop')); el.rec.disabled = false;
   el.back.hidden = true;

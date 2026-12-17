@@ -20,6 +20,9 @@ use after the first load. Everything (camera, images, timestamps) stays on the p
 5. **Stopping ≠ finishing.** Frames stay on the phone (also after reloads/restarts) until you press
    **Finish & clear data**. **Record again** also deletes the current frames (after a confirmation).
 
+**Max** (next to the interval presets) keeps every frame the camera delivers (30 or 60 per second; up to 300
+frames) instead of one frame per interval; times are the camera's own, so intervals follow the camera.
+
 Optional on the camera screen: **Stop after** (1–10 s: recording stops by itself once the frame for that time is
 captured, measured on the camera clock; a beep marks the end), **Countdown** (3/5/10 s: a short beep 1 s before the end, a long beep when
 recording starts; tap the button again to cancel), **Level** (shows the picture's vertical axis and the physical
@@ -51,8 +54,15 @@ vertical from the phone's motion sensor), **Zoom** (only if the camera offers it
    marks the moment of lowest speed with a yellow dashed ring "v=0" on the nearest frame (the time is shown under
    *Measurements*). For a drop or a vertical throw that is v = 0; for a sideways throw it is the top of the arc and is
    labelled "v min". Not shown for paths that are not parabolic.
-5. **Export CSV** saves the table (with units, target time and deviation; empty cells where a point is missing).
-6. **Delete** in the viewer removes a frame immediately; **Undo** appears for 8 s.
+5. **Start from the first frame** (switch under *Measurements*): t = 0 at the first remaining frame and x = y = 0
+   at the marked point (single colour; in a two-point experiment the centre of mass with masses, else point A) on the
+   first frame where it is marked. Table, CSV, plot, v = 0 point, thumbnails and viewer times all follow it.
+6. **Measurement errors (±)** (switch under *Measurements*): marking precision ± px (default 1, converted with the
+   scale) plus parallax: with the camera-to-ruler distance D and a flight plane up to ±ΔD off the ruler plane, every
+   distance measured from the camera axis (picture centre) — or from the zero point — can be off by ΔD/(D−ΔD).
+   The two parts are added (worst case). Shown as "x ± e" in the table and as ± columns in the CSV.
+7. **Export CSV** saves the table (with units, target time and deviation; empty cells where a point is missing).
+8. **Delete** in the viewer removes a frame immediately; **Undo** appears for 8 s.
 
 If the timing check fails (⚠ on frames, red banner) the app tells you to repeat the experiment — it never
 silently presents doubtful times as good ones.

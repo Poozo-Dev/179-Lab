@@ -5,7 +5,7 @@ import * as store from './store.js';
 import { saveBlob } from './save.js';
 import { openPlot } from './plot.js';
 import { POINTS, CM_CSS, normalizeMarks, analyzeMarks, validMasses, centerOfMass, coordSystem,
-  buildTable, cellValue, toCsv, toWorld, restPoint, restSource } from './measure.js';
+  buildTable, cellValue, cellError, toCsv, toWorld, restPoint, restSource, shiftLikeTable } from './measure.js';
 import { screenToImage, imageToScreen, fitScale } from './geometry.js';
 import { t, getLang, setLang, onLangChange } from './i18n.js';
 
@@ -59,7 +59,12 @@ export function showGallery({ session, frames, marks, setup, notice, onAgain, on
 
 const imageH = () => state.session.height || (state.frames[0] && state.frames[0].height) || 0;
 const marksInfo = () => analyzeMarks(state.frames, state.marks);
-const tableNow = (masses = state.setup.masses) => buildTable(state.frames, state.marks, coordSystem(state.setup, imageH()), masses);
+const imageW = () => state.session.width || (state.frames[0] && state.frames[0].width) || 0;
+const csNow = () => coordSystem(state.setup, imageH(), imageW());
+const errOpts = () => (state.setup.err && state.setup.err.on ? state.setup.err : null);
+const tableNow = (masses = state.setup.masses) => buildTable(state.frames, state.marks, csNow(), masses, { zero: !!state.setup.zero, err: errOpts() });
+// times shown on thumbnails and in the viewer follow the "start from the first frame" switch too
+const tShow = (ms) => (state.setup.zero && state.frames.length ? ms - state.frames[0].actualMs : ms);
 // The green centre-of-mass point exists only in the two-point workflow, with valid masses, on frames with both points.
 const cmFor = (mk) => (marksInfo().mode === 'two' && mk ? centerOfMass(mk.a, mk.b, state.setup.masses) : null);
 
@@ -81,14 +86,17 @@ function renderGallery(keepScroll) {
   const ok = problems.length === 0;
 
   const when = new Date(session.createdAt).toLocaleString(getLang() === 'ru' ? 'ru-RU' : 'en-GB');
-  el.sub.textContent = t('g.sub', { when, iv: formatSeconds(session.intervalMs), n: frames.length }) +
+  const fpsMed = session.stats && session.stats.medianIntervalMs > 0 ? 1000 / session.stats.medianIntervalMs : 0;
+  el.sub.textContent = (session.maxRate ? t('g.subMax', { when, fps: fpsMed ? fpsMed.toFixed(1) : '?', n: frames.length })
+    : t('g.sub', { when, iv: formatSeconds(session.intervalMs), n: frames.length })) +
     (session.width ? ` · ${session.width}×${session.height}` : '');
 
   el.quality.className = 'banner ' + (ok ? 'ok' : 'bad');
   el.quality.innerHTML = '';
   const b = document.createElement('b');
   b.textContent = ok
-    ? t('g.passed', { tol: Math.round(session.toleranceMs * 10) / 10, worst: Math.round(q.worstDeviationMs) })
+    ? (session.maxRate ? t('g.passedMax', { med: session.stats ? session.stats.medianIntervalMs.toFixed(1) : '?' })
+      : t('g.passed', { tol: Math.round(session.toleranceMs * 10) / 10, worst: Math.round(q.worstDeviationMs) }))
     : t('g.failed');
   el.quality.append(b);
   if (!ok) {
@@ -121,11 +129,11 @@ function renderGallery(keepScroll) {
     const btn = document.createElement('button');
     btn.className = 'tile' + (flags.length ? ' flag' : '');
     btn.style.setProperty('--ar', `${f.width} / ${f.height}`);
-    btn.setAttribute('aria-label', t('g.tileAria', { i: f.index + 1, t: formatSeconds(f.actualMs) }));
+    btn.setAttribute('aria-label', t('g.tileAria', { i: f.index + 1, t: formatSeconds(tShow(f.actualMs)) }));
     const img = document.createElement('img'); img.src = url; img.alt = '';
     const cap = document.createElement('div'); cap.className = 'cap';
     const a = document.createElement('span'); a.textContent = `#${f.index + 1}`;
-    const ts = document.createElement('span'); ts.textContent = `${formatSeconds(f.actualMs)} ${t('u.s')}`;
+    const ts = document.createElement('span'); ts.textContent = `${formatSeconds(tShow(f.actualMs))} ${t('u.s')}`;
     cap.append(a, ts);
     if (flags.length) { const w = document.createElement('span'); w.className = 'w'; w.textContent = '⚠'; cap.append(w); }
     btn.append(img, cap);
@@ -155,7 +163,8 @@ function refreshRest() {
     el.mStatus.after(el.mRest);
   }
   const src = restSource(state.frames, state.marks, state.setup.masses);
-  const iv = state.session.intervalMs / 1000;
+  const st = state.session.stats, iv = state.session.maxRate ? (st && st.medianIntervalMs > 0 ? st.medianIntervalMs : 33) / 1000
+    : state.session.intervalMs / 1000;
   const r = src && restPoint(src.samples, { margin: iv });
   if (r && r.inside && state.frames.length) {
     let best = state.frames[0];
@@ -164,12 +173,55 @@ function refreshRest() {
   }
   state.frames.forEach((f, i) => { if (tiles[i]) tiles[i].classList.toggle('rest', !!state.rest && state.rest.frame === f.index); });
   if (!state.rest) { el.mRest.textContent = ''; el.mRest.hidden = true; renderMarks(); return; }
-  const cs = coordSystem(state.setup, imageH()), w = toWorld(state.rest, cs);
-  const p = { who: t(src.key === 'cm' ? 'pt.cm' : 'pt.' + src.key), t: state.rest.t.toFixed(3), i: state.rest.frame + 1,
-    x: fmtNum(w.x, cs.unit), y: fmtNum(w.y, cs.unit), unit: U(cs.unit) };
+  const cs = csNow(), sh = shiftLikeTable(tableNow(), toWorld(state.rest, cs), state.rest.t);
+  const p = { who: t(src.key === 'cm' ? 'pt.cm' : 'pt.' + src.key), t: sh.t.toFixed(3), i: state.rest.frame + 1,
+    x: fmtNum(sh.x, cs.unit), y: fmtNum(sh.y, cs.unit), unit: U(cs.unit) };
   el.mRest.textContent = t(state.rest.still ? 'm.rest' : 'm.restTop', p);
   el.mRest.hidden = false;
   renderMarks();
+}
+
+// ================================ zero point / errors ================================
+const opt = { zero: $('opt-zero'), zeroInfo: $('m-zero'), err: $('opt-err'), box: $('err-box'), mark: $('err-mark'),
+  D: $('err-D'), dD: $('err-dD'), note: $('err-note') };
+function renderMeasureOptions(table) {
+  if (!opt.zero) return;                                          // page from an older version
+  opt.zero.checked = !!state.setup.zero;
+  const z = table.zero;
+  opt.zeroInfo.hidden = !z;
+  if (z) {
+    const who = t(z.ref === 'cm' ? 'pt.cm' : 'pt.' + z.ref);
+    opt.zeroInfo.textContent = t('m.zeroInfo', { t: state.frames[0].index + 1, f: z.originFrame !== null ? z.originFrame + 1 : 0, who });
+  }
+  const e = state.setup.err || {};
+  opt.err.checked = !!e.on; opt.box.hidden = !e.on;
+  for (const [k, inp] of [['markPx', opt.mark], ['D', opt.D], ['dD', opt.dD]]) {
+    if (document.activeElement !== inp) inp.value = e[k] != null ? e[k] : '';
+  }
+  const em = table.err;
+  opt.note.textContent = !e.on ? '' : em
+    ? t('m.errInfo', { em: fmtNum(em.em, table.unit), unit: U(table.unit), k: em.k > 0, pct: (em.k * 100).toFixed(1),
+      from: t(table.zero && table.zero.origin ? 'm.errFromZero' : 'm.errFromCentre') })
+    : t('m.errNone');
+}
+if (opt.zero) {
+  opt.zero.onchange = async () => {
+    state.setup.zero = opt.zero.checked;
+    try { await store.setSetup(state.setup); } catch (_) {}
+    renderGallery(true);                                          // thumbnails show the shifted times too
+  };
+  opt.err.onchange = () => {
+    const e = state.setup.err || { markPx: 1 };
+    e.on = opt.err.checked; state.setup.err = e; persistSetup();
+  };
+  for (const [k, inp] of [['markPx', opt.mark], ['D', opt.D], ['dD', opt.dD]]) {
+    inp.onchange = () => {
+      const v = Number(String(inp.value).replace(',', '.'));
+      state.setup.err = state.setup.err || { on: true };
+      if (String(inp.value).trim() === '' || !(v >= 0)) delete state.setup.err[k]; else state.setup.err[k] = v;
+      persistSetup();
+    };
+  }
 }
 
 // ================================ measurements ================================
@@ -221,11 +273,17 @@ function refreshMeasurements() {
     el.mTable.append(head);
     for (const r of table.rows) {
       const tr = document.createElement('tr');
-      const cells = [String(r.index + 1), ...table.columns.map((c) => (c === 't' ? r.t.toFixed(3) : fmtNum(cellValue(r, c), table.unit)))];
+      const cell = (c) => {
+        if (c === 't') return r.t.toFixed(3);
+        const v = cellValue(r, c), e = cellError(r, c);
+        return fmtNum(v, table.unit) + (v !== null && e !== null ? ' ± ' + fmtNum(e, table.unit) : '');
+      };
+      const cells = [String(r.index + 1), ...table.columns.map(cell)];
       for (const c of cells) { const td = document.createElement('td'); td.textContent = c; tr.append(td); }
       el.mTable.append(tr);
     }
   }
+  renderMeasureOptions(table);
   el.csv.disabled = !table.rows.length;
   el.csv.onclick = () => {
     const t = tableNow();
@@ -325,7 +383,7 @@ async function show(i) {
   V.i = i;
   const f = frames[i], token = ++V.token;
   el.title.textContent = t('v.title', { i: f.index + 1, k: i + 1, n: frames.length });
-  el.line.textContent = t('v.line', { t: formatSeconds(f.actualMs), target: formatSeconds(f.targetMs), dev: formatSigned(f.deviationMs) });
+  el.line.textContent = t('v.line', { t: formatSeconds(tShow(f.actualMs)), target: formatSeconds(tShow(f.targetMs)), dev: formatSigned(f.deviationMs) });
   const fl = (state.perFrame && state.perFrame[i]) || [];
   el.warn.textContent = fl.length ? '⚠ ' + fl.map(flagText).join('; ') : '';
   el.prev.disabled = i === 0; el.next.disabled = i === frames.length - 1;

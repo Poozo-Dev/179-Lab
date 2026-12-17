@@ -87,14 +87,14 @@ export function scaleFromPoints(p1, p2, distance) {
 }
 
 /** Resolve the stored setup into numbers. setup = { cal?: {p1,p2,distance,unit}, vert?: {mode,p1,p2,angleDeg} } */
-export function coordSystem(setup, imageHeight) {
+export function coordSystem(setup, imageHeight, imageWidth = 0) {
   const cal = setup && setup.cal;
   const scale = cal ? scaleFromPoints(cal.p1, cal.p2, cal.distance) : null;
   const vert = setup && setup.vert;
   let angleRad = 0;
   if (vert && vert.mode === 'points') { const a = angleFromVerticalPoints(vert.p1, vert.p2); angleRad = a !== null ? a : 0; }
   else if (vert && vert.mode === 'sensor' && Number.isFinite(vert.angleDeg)) angleRad = vert.angleDeg * Math.PI / 180;
-  return { H: imageHeight, scale, unit: scale ? cal.unit : 'px', angleRad };
+  return { H: imageHeight, W: imageWidth, scale, unit: scale ? cal.unit : 'px', angleRad };
 }
 
 /** Saved-image pixel (y down) -> measurement coordinates. Full precision, nothing rounded. */
@@ -107,11 +107,32 @@ export function toWorld(p, cs) {
 
 // ---------------- tables / series ----------------
 /**
+ * Errors of x and y (worst case, the two parts added), from err = { markPx, D, dD }:
+ *  - marking: ± markPx image pixels, converted with the scale (same for x and y, rotation does not change it)
+ *  - parallax: a flight plane up to ±dD closer/farther than the ruler (camera-to-ruler distance D) changes every
+ *    distance measured from the camera axis by up to dD / (D − dD). The camera axis meets the picture in its centre;
+ *    when the coordinates start at a marked point (zero), distances are measured from that point instead.
+ * Returns null when nothing usable was entered.
+ */
+export function errorModel(err, cs) {
+  if (!err) return null;
+  const markPx = Number(err.markPx) >= 0 ? Number(err.markPx) : 0;
+  const D = Number(err.D), dD = Number(err.dD);
+  const k = D > 0 && dD > 0 && dD < D ? dD / (D - dD) : 0;
+  if (!(markPx > 0) && !(k > 0)) return null;
+  return { markPx, em: markPx * (cs.scale || 1), k, D: D > 0 ? D : null, dD: dD > 0 ? dD : null };
+}
+const errOf = (p, ref, em) => (p ? { x: em.k * Math.abs(p.x - ref.x) + em.em, y: em.k * Math.abs(p.y - ref.y) + em.em } : null);
+
+/**
  * Rows in frame order. Missing values are null (never 0). The CM is present only in 'two' mode, only with
  * valid masses, and only on frames that have BOTH points; it is computed in picture pixels and then
  * converted like any other point (the conversion is linear, so this equals converting first).
+ * opts.zero: t = 0 at the first remaining frame, and x = y = 0 at the reference point (the single colour; in a
+ *   two-point experiment the centre of mass when masses are given, otherwise point A) on the first frame where
+ *   it is marked. opts.err: see errorModel (adds aErr/bErr/cmErr to the rows).
  */
-export function buildTable(frames, marks, cs, masses) {
+export function buildTable(frames, marks, cs, masses, opts = {}) {
   const info = analyzeMarks(frames, marks);
   const m = info.mode === 'two' ? validMasses(masses) : null;
   const rows = [];
@@ -123,11 +144,43 @@ export function buildTable(frames, marks, cs, masses) {
     rows.push({ index: f.index, t: f.actualMs / 1000, targetMs: f.targetMs, deviationMs: f.deviationMs,
       a: w(mk.a), b: w(mk.b), cm: w(cmPx) });
   }
+  // zero: shift time to the first remaining frame and coordinates to the reference point
+  let zero = null;
+  if (opts.zero && frames.length && info.mode !== 'none') {
+    const t0 = frames[0].actualMs, ref = info.mode === 'single' ? info.single : m ? 'cm' : 'a';
+    const first = rows.find((r) => r[ref]);
+    const o = first ? { x: first[ref].x, y: first[ref].y } : null;
+    for (const r of rows) {
+      r.t = (r.t * 1000 - t0) / 1000; r.targetMs -= t0;
+      if (o) for (const k of ['a', 'b', 'cm']) if (r[k]) r[k] = { x: r[k].x - o.x, y: r[k].y - o.y };
+    }
+    zero = { t0Ms: t0, ref, origin: o, originFrame: first ? first.index : null };
+  }
+  const em = errorModel(opts.err, cs);
+  if (em) {
+    // reference for parallax: the camera axis (picture centre), or the zero point
+    let ref = { x: 0, y: 0 };
+    if (!(zero && zero.origin)) {
+      ref = toWorld({ x: (cs.W || 0) / 2, y: cs.H / 2 }, cs);
+    }
+    for (const r of rows) {
+      r.aErr = errOf(r.a, ref, em); r.bErr = errOf(r.b, ref, em);
+      r.cmErr = r.cm && r.aErr && r.bErr && m
+        ? { x: (m.a * r.aErr.x + m.b * r.bErr.x) / (m.a + m.b), y: (m.a * r.aErr.y + m.b * r.bErr.y) / (m.a + m.b) } : null;
+    }
+  }
   let columns;
   if (info.mode === 'single') columns = ['t', info.single + '.x', info.single + '.y'];
   else if (info.mode === 'none') columns = [];
   else columns = ['t', 'a.x', 'a.y', 'b.x', 'b.y', ...(m ? ['cm.x', 'cm.y'] : [])];
-  return { mode: info.mode, info, columns, rows, unit: cs.unit, masses: m };
+  return { mode: info.mode, info, columns, rows, unit: cs.unit, masses: m, zero, err: em };
+}
+
+/** A point in measurement coordinates (e.g. the automatic v = 0 point), shifted like the table when zeroed. */
+export function shiftLikeTable(table, w, tSec) {
+  const z = table.zero;
+  if (!z) return { x: w.x, y: w.y, t: tSec };
+  return { x: z.origin ? w.x - z.origin.x : w.x, y: z.origin ? w.y - z.origin.y : w.y, t: tSec - z.t0Ms / 1000 };
 }
 
 /** Chronological trajectories for Plot Y(X). null unless the 'two' workflow is active. */
@@ -144,6 +197,13 @@ export function columnLabel(col, unit, single) {
   if (single && col.endsWith('.y')) return `y (${unit})`;
   return `${HEAD[col]} (${unit})`;
 }
+/** ± of a coordinate column, or null (no error model, or the point is missing). */
+export function cellError(row, col) {
+  if (col === 't') return null;
+  const [k, axis] = col.split('.');
+  const e = row[k + 'Err'];
+  return e ? e[axis] : null;
+}
 export function cellValue(row, col) {
   if (col === 't') return row.t;
   const [k, axis] = col.split('.');
@@ -154,11 +214,21 @@ export function cellValue(row, col) {
 export function toCsv(table, { frameTimes = true } = {}) {
   const single = table.mode === 'single';
   const cols = table.columns;
-  const head = ['frame', ...cols.map((c) => columnLabel(c, table.unit, single))];
+  const withErr = !!table.err;
+  const head = ['frame'];
+  for (const c of cols) {
+    head.push(columnLabel(c, table.unit, single));
+    if (withErr && c !== 't') head.push('±' + columnLabel(c, table.unit, single));
+  }
   if (frameTimes) head.push('target (s)', 'deviation (ms)');
   const lines = [head.join(',')];
+  const str = (v) => (v === null ? '' : String(v));
   for (const r of table.rows) {
-    const cells = [r.index + 1, ...cols.map((c) => { const v = cellValue(r, c); return v === null ? '' : String(v); })];
+    const cells = [r.index + 1];
+    for (const c of cols) {
+      cells.push(str(cellValue(r, c)));
+      if (withErr && c !== 't') cells.push(str(cellError(r, c)));
+    }
     if (frameTimes) cells.push(r.targetMs / 1000, r.deviationMs);
     lines.push(cells.join(','));
   }
