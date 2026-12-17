@@ -312,3 +312,4 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* no extra f
 .err-box input { width: 80px; min-height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 0 8px; font: inherit; }
 .err-box p { margin: 0; }
 .custom.inactive { opacity: .45; }
+@media (max-width: 359px) { .controls .lbl-interval { display: none; } .controls .custom input { width: 48px; } }   /* chips say it */
