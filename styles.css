@@ -326,3 +326,16 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* no extra f
 /* iPhone home-screen app: fixed full-screen layers come out shorter than the screen (WebKit bug), leaving a black
    strip at the bottom. main.js measures the real height into --app-h (only there); elsewhere nothing changes. */
 html.ios-app #screen-camera, html.ios-app #viewer { height: var(--app-h, 100%); bottom: auto; }
+/* short screens: keep the camera picture large */
+@media (orientation: portrait) and (max-height: 700px) {
+  .hud.topbar { padding: calc(var(--safe-t) + 2px) 6px 2px; }
+  .hud.topbar .pill { font-size: 12px; padding: 3px 8px; }
+  .hud.topbar .back { min-height: 28px; }
+}
+/* landscape on a phone: no status bar there (nothing blurs), so the pills float over the picture again */
+@media (orientation: landscape) and (max-height: 500px) {
+  .hud.topbar { position: absolute; top: calc(var(--safe-t) + 6px); left: 6px; right: 6px; padding: 0; background: none;
+    z-index: 3; pointer-events: none; }
+  .hud.topbar .pill { background: rgba(0,0,0,.6); }
+  .hud.topbar .back { pointer-events: auto; }
+}
