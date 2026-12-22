@@ -80,13 +80,14 @@ export function cameraInfo(stream) {
   try { c = track.getCapabilities ? track.getCapabilities() : {}; } catch (_) {}
   const range = (r) => (r && Number.isFinite(r.min) && Number.isFinite(r.max) && r.max > r.min ? r : null);
   const zoom = range(c.zoom);
-  const expTime = range(c.exposureTime);
+  const expTime = range(c.exposureTime), iso = range(c.iso);
   return {
     width: s.width || null, height: s.height || null, frameRate: s.frameRate || null,
     zoom: zoom ? { min: zoom.min, max: zoom.max, step: zoom.step || 0.1, value: s.zoom != null ? s.zoom : zoom.min } : null,
     // exposureTime is in units of 100 µs (W3C Image Capture spec)
     exposure: expTime && Array.isArray(c.exposureMode) && c.exposureMode.includes('manual')
       ? { min: expTime.min, max: expTime.max, modes: c.exposureMode } : null,
+    iso: iso ? { min: iso.min, max: iso.max, modes: Array.isArray(c.exposureMode) ? c.exposureMode : [] } : null,
     label: track.label || '',
   };
 }
@@ -100,6 +101,22 @@ export async function setZoom(stream, value) {
 }
 
 /** seconds = null -> automatic exposure; otherwise a fixed short exposure time (clamped to what the camera allows). */
+/** iso = null -> automatic; otherwise a fixed sensor sensitivity (clamped to what the camera allows). Some
+ *  cameras accept ISO only together with manual exposure mode, so that is tried second. */
+export async function setIso(stream, iso) {
+  const track = stream && stream.getVideoTracks()[0];
+  const info = cameraInfo(stream);
+  if (!track || !info || !info.iso) return null;
+  if (iso === null) {
+    if (info.iso.modes.includes('continuous')) await track.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] });
+    return null;
+  }
+  const v = Math.min(info.iso.max, Math.max(info.iso.min, iso));
+  try { await track.applyConstraints({ advanced: [{ iso: v }] }); }
+  catch (_) { await track.applyConstraints({ advanced: [{ exposureMode: 'manual', iso: v }] }); }
+  return v;
+}
+
 export async function setExposure(stream, seconds) {
   const track = stream && stream.getVideoTracks()[0];
   const info = cameraInfo(stream);
@@ -184,7 +201,9 @@ export class FrameSource {
         height: frame.displayHeight,
         suspect: false,                          // pixels and timestamp belong to the same object
         // c = optional crop {x, y, w, h} in camera pixels (digital zoom): copied 1:1, never scaled
-        draw: (ctx, c) => (c ? ctx.drawImage(frame, c.x, c.y, c.w, c.h, 0, 0, c.w, c.h) : ctx.drawImage(frame, 0, 0)),
+        // w, h = optional output size (reduced resolution): the picture is scaled down, never up
+        draw: (ctx, c, w, h) => { const r = c || { x: 0, y: 0, w: frame.displayWidth, h: frame.displayHeight };
+          ctx.drawImage(frame, r.x, r.y, r.w, r.h, 0, 0, w || r.w, h || r.h); },
       });
     } catch (e) { this.onError(e); }
     finally { frame.close(); }                   // always release the camera buffer
@@ -214,8 +233,8 @@ export class FrameSource {
           width: video.videoWidth,
           height: video.videoHeight,
           suspect: latency > CONFIG.lateCallbackMs,
-          draw: (ctx, c) => (c ? ctx.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, c.w, c.h)
-            : ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight)),
+          draw: (ctx, c, w, h) => { const r = c || { x: 0, y: 0, w: video.videoWidth, h: video.videoHeight };
+            ctx.drawImage(video, r.x, r.y, r.w, r.h, 0, 0, w || r.w, h || r.h); },
         });
       } catch (e) { this.onError(e); }
     };

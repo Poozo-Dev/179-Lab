@@ -23,6 +23,12 @@ use after the first load. Everything (camera, images, timestamps) stays on the p
 **Max** (next to the interval presets) keeps every frame the camera delivers (30 or 60 per second; up to 300
 frames) instead of one frame per interval; times are the camera's own, so intervals follow the camera.
 
+**Settings** (next to the record button): resolution of the saved photos (full, or longest side 1280 / 960 /
+640 px — lower is lighter for slow phones), ISO and exposure (only usable where the camera offers them), version.
+Exactly two beeps per recording: when it starts (after the countdown, if any) and when it ends.
+If a phone cannot save photos fast enough, the recording stops safely and the gallery offers a lower resolution.
+Timing details are in *Video information* and the timing table (no alarming banners).
+
 Optional on the camera screen: **Stop after** (1–10 s: recording stops by itself once the frame for that time is
 captured, measured on the camera clock; a beep marks the end), **Countdown** (3/5/10 s: a short beep 1 s before the end, a long beep when
 recording starts; tap the button again to cancel), **Level** (shows the picture's vertical axis and the physical

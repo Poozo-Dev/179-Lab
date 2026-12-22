@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="app-version" content="1.11.0">   <!-- = APP_VERSION in js/config.js (tests/sw.test.js checks) -->
+  <meta name="app-version" content="1.12.0">   <!-- = APP_VERSION in js/config.js (tests/sw.test.js checks) -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0f14">
   <meta name="mobile-web-app-capable" content="yes">
@@ -21,15 +21,16 @@
   <!-- ===== Screen 1: camera ===== -->
   <section id="screen-camera" hidden>
     <!-- picture first: the camera view takes all space the controls below do not need, controls never cover it -->
+    <!-- status bar: a solid strip above the picture (never on the picture: iOS blurs content under the status bar) -->
+    <div class="hud topbar">
+      <span id="hud-state" class="pill" data-i18n="cam.starting">Starting camera…</span>
+      <span id="hud-rate" class="pill" hidden></span>
+      <button id="btn-back" class="pill back" data-i18n="cam.frames" hidden>Frames</button>
+    </div>
     <div id="cam-view">
       <video id="preview" playsinline muted autoplay></video>
       <svg id="level" aria-hidden="true" hidden></svg>
       <div id="countdown" class="countdown" aria-live="assertive" hidden><span id="cd-num"></span></div>
-      <div class="hud">
-        <span id="hud-state" class="pill" data-i18n="cam.starting">Starting camera…</span>
-        <span id="hud-rate" class="pill" hidden></span>
-        <button id="btn-back" class="pill back" data-i18n="cam.frames" hidden>Frames</button>
-      </div>
       <div id="cam-msg" class="msg" role="alert" hidden>
         <p id="cam-msg-text"></p>
         <button id="btn-retry" class="btn" data-i18n="cam.retry">Try again</button>
@@ -37,10 +38,9 @@
     </div>
     <div class="controls">
       <div id="settings-panel" class="settings" hidden>
-        <p id="row-exposure" hidden><label><span data-i18n="cam.exposure">Exposure</span> <select id="exposure" class="sel"></select></label><br>
-          <span class="small" data-i18n="cam.expNote">A short exposure reduces motion blur but darkens the picture; use bright light.</span></p>
-        <p id="exposure-tip" class="small" data-i18n="cam.expTip">For moving objects use bright light.</p>
-        <p class="small" data-i18n="cam.zoomNote">Zoom uses the camera's own zoom.</p>
+        <div class="set-row"><span data-i18n="cam.resolution">Resolution</span> <select id="res-sel" class="sel"></select></div>
+        <div class="set-row"><span>ISO</span> <select id="iso-sel" class="sel"></select><span id="iso-na" class="small muted" data-i18n="cam.na" hidden>not available on this camera</span></div>
+        <div class="set-row"><span data-i18n="cam.exposure">Exposure</span> <select id="exposure" class="sel"></select><span id="exp-na" class="small muted" data-i18n="cam.na" hidden>not available on this camera</span></div>
         <p id="app-version" class="ver"></p>
       </div>
       <div class="row">

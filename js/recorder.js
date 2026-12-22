@@ -20,8 +20,8 @@ const release = (c) => { c.width = 0; c.height = 0; };   // frees canvas memory 
 
 export class Recorder {
   /** callbacks: onUpdate({elapsedMs, selected, saved}), onStopped(session, error|null) */
-  constructor({ onUpdate = () => {}, onStopped = () => {} } = {}) {
-    this.onUpdate = onUpdate; this.onStopped = onStopped;
+  constructor({ onUpdate = () => {}, onStopped = () => {}, onStop = () => {} } = {}) {
+    this.onUpdate = onUpdate; this.onStopped = onStopped; this.onStop = onStop;   // onStop: the moment recording ends
     this.recording = false;
     this.stopPromise = null;
   }
@@ -32,7 +32,7 @@ export class Recorder {
    * chained after them. Resolves when that storage preparation is done (rejects if it failed).
    * `camera` = cameraInfo() at start, `sensorTiltDeg` = level reading at start (or null).
    */
-  start({ intervalMs, toleranceMs, source, camera = null, sensorTiltDeg = null, durationMs = 0, crop = null, maxRate = false }) {
+  start({ intervalMs, toleranceMs, source, camera = null, sensorTiltDeg = null, durationMs = 0, crop = null, maxRate = false, maxSide = 0 }) {
     if (this.recording) return Promise.resolve();
     // maxRate: keep every camera frame (no interval grid), with a larger frame cap
     this.selector = maxRate ? new AllFramesSelector({ maxFrames: CONFIG.maxFramesMax })
@@ -42,7 +42,7 @@ export class Recorder {
     this.pending = 0; this.saved = 0; this.failure = null;
     this.queue = []; this.encoding = 0;              // frames waiting for / being encoded (see _pump)
     this.firstCaptureAt = 0; this.lastSaveAt = 0;
-    this.source = source; this.stopPromise = null; this.durationMs = durationMs;
+    this.source = source; this.stopPromise = null; this.durationMs = durationMs; this.maxSide = maxSide;   // maxSide: longest side of saved photos (0 = full)
     this.cropFrac = crop;          // {fw, fh, zoom}: digital zoom, fixed for the whole recording
     this.crop = null; this.fullW = this.fullH = null;
     this.session = {
@@ -65,7 +65,10 @@ export class Recorder {
       this.fullW = info.width; this.fullH = info.height;
       const c = this.cropFrac && cropRect(info.width, info.height, this.cropFrac.fw, this.cropFrac.fh);
       this.crop = c;
-      this.width = c ? c.w : info.width; this.height = c ? c.h : info.height;
+      const sw = c ? c.w : info.width, sh = c ? c.h : info.height;
+      const k = this.maxSide > 0 ? Math.min(1, this.maxSide / Math.max(sw, sh)) : 1;   // reduced resolution: scale down only
+      this.width = Math.max(2, Math.round(sw * k)); this.height = Math.max(2, Math.round(sh * k));
+      this.session.reduced = k < 1 ? { fromW: sw, fromH: sh, maxSide: this.maxSide } : null;
       this.session.crop = c ? { ...c, zoom: this.cropFrac.zoom, fullW: info.width, fullH: info.height } : null;
       this.bufs = [makeCanvas(this.width, this.height), makeCanvas(this.width, this.height)];
       this.session.width = this.width; this.session.height = this.height;
@@ -77,7 +80,7 @@ export class Recorder {
     // use the buffer that does NOT hold the selector's remembered previous frame
     const prevBuf = this.selector.prev && this.selector.prev.buf;
     const buf = prevBuf === this.bufs[0] ? this.bufs[1] : this.bufs[0];
-    info.draw(buf.ctx, this.crop);
+    info.draw(buf.ctx, this.crop, this.width, this.height);
     const picked = this.selector.push({ tsMs: info.tsMs, suspect: info.suspect, buf });
     for (const sel of picked) this._capture(sel);
     if (this.selector.done) { this.stop('max'); return; }
@@ -158,6 +161,7 @@ export class Recorder {
     if (this.stopPromise) return this.stopPromise;
     if (!this.recording) return Promise.resolve(this.session);
     this.recording = false;
+    try { this.onStop(reason); } catch (_) {}
     this.stopPromise = (async () => {
       // wait until every kept frame is encoded and saved (or saving failed)
       while (this.pending > 0 && !this.failure) {

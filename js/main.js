@@ -1,7 +1,7 @@
 // main.js — app flow: camera screen -> (Start/Stop) -> gallery -> Record again / Finish.
 import { CONFIG, APP_VERSION } from './config.js';
 import { RateEstimator, formatSeconds } from './timing.js';
-import { openCamera, stopStream, FrameSource, cameraInfo, setZoom, setExposure } from './frame-source.js';
+import { openCamera, stopStream, FrameSource, cameraInfo, setZoom, setExposure, setIso } from './frame-source.js';
 import { Recorder } from './recorder.js';
 import * as store from './store.js';
 import { showGallery, hideGallery } from './gallery.js';
@@ -9,6 +9,12 @@ import { Countdown, unlockAudio, beep } from './countdown.js';
 import { tiltFromOrientation, AngleSmoother, visibleFraction } from './geometry.js';
 import { t, applyStatic, hasChosen, setLang, onLangChange } from './i18n.js';
 
+// iPhone home-screen app: give the full-screen layers the real screen height (see styles.css, html.ios-app)
+if (navigator.standalone === true) {
+  document.documentElement.classList.add('ios-app');
+  const setH = () => document.documentElement.style.setProperty('--app-h', window.innerHeight + 'px');
+  setH(); window.addEventListener('resize', setH); window.addEventListener('orientationchange', () => setTimeout(setH, 300));
+}
 // Home-screen web app? (enables the cosmetic bottom-stripe fix in styles.css; nothing else depends on it)
 try {
   if (navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)) {
@@ -22,8 +28,8 @@ const el = {
   msg: $('cam-msg'), msgText: $('cam-msg-text'), retry: $('btn-retry'),
   chips: $('chips'), input: $('interval-input'), rec: $('btn-record'),
   cd: $('countdown'), cdNum: $('cd-num'), cdSel: $('countdown-sel'), durSel: $('duration-sel'), levelBtn: $('btn-level'), level: $('level'),
-  zoomRow: $('row-zoom'), zoom: $('zoom'), zoomVal: $('zoom-val'), exp: $('exposure'), expRow: $('row-exposure'),
-  expTip: $('exposure-tip'),
+  zoomRow: $('row-zoom'), zoom: $('zoom'), zoomVal: $('zoom-val'), exp: $('exposure'), expNa: $('exp-na'),
+  iso: $('iso-sel'), isoNa: $('iso-na'), res: $('res-sel'),
 };
 
 // ---------- small persistence of the last-used settings (optional convenience) ----------
@@ -46,7 +52,8 @@ let screen = 'none';           // 'camera' | 'gallery'
 let stream = null, source = null, camToken = 0, wake = null, cam = null;
 let storageOk = true;
 const rate = new RateEstimator();
-const recorder = new Recorder({ onUpdate: onRecUpdate, onStopped: onRecStopped });
+// exactly two beeps per recording: start (beginRecording / end of countdown) and end (here, however it ends)
+const recorder = new Recorder({ onUpdate: onRecUpdate, onStopped: onRecStopped, onStop: () => beep(0, { freq: 660, dur: 0.35 }) });
 
 // ---------- interval / countdown controls ----------
 function renderInterval() {
@@ -176,9 +183,12 @@ function renderCameraControls() {
     document.getElementById('zoom-out').disabled = document.getElementById('zoom-in').disabled = busy;
   }
   applyCropPreview();
-  const ex = cam && cam.exposure;
-  el.expRow.hidden = !ex; el.expTip.hidden = !!ex;
-  el.exp.disabled = busy;
+  // ISO and exposure: always listed, usable only where the camera really offers them
+  const ex = cam && cam.exposure, iso = cam && cam.iso;
+  el.exp.hidden = !ex; el.expNa.hidden = !!ex; el.exp.disabled = busy;
+  el.iso.hidden = !iso; el.isoNa.hidden = !!iso; el.iso.disabled = busy;
+  if (iso) renderIsoOptions(iso);
+  el.res.disabled = busy;
 }
 let zoomBusy = false, zoomWanted = null;
 el.zoom.addEventListener('input', async () => {
@@ -206,6 +216,31 @@ for (const [id, d] of [['zoom-out', -0.5], ['zoom-in', 0.5]]) {
     el.zoom.value = v; el.zoom.dispatchEvent(new Event('input'));
   };
 }
+function renderIsoOptions(caps) {
+  const v = el.iso.value || 'auto';
+  const opts = CONFIG.isoOptions.filter((n) => n >= caps.min && n <= caps.max);
+  el.iso.innerHTML = `<option value="auto">${t('cam.expAuto')}</option>` + opts.map((n) => `<option value="${n}">${n}</option>`).join('');
+  el.iso.value = opts.includes(Number(v)) ? v : 'auto';
+}
+el.iso.onchange = async () => {
+  try { await setIso(stream, el.iso.value === 'auto' ? null : Number(el.iso.value)); }
+  catch (_) { el.iso.value = 'auto'; el.iso.hidden = true; el.isoNa.hidden = false; }
+};
+// resolution of the SAVED photos (the camera keeps running at full size; frames are scaled down when saved)
+let maxSide = pref.get('res', 0);
+if (!CONFIG.resolutionOptions.includes(maxSide)) maxSide = 0;
+function renderResolutionOptions() {
+  el.res.innerHTML = CONFIG.resolutionOptions.map((n) => `<option value="${n}">${n ? n + ' px' : t('cam.resFull')}</option>`).join('');
+  el.res.value = String(maxSide);
+}
+el.res.onchange = () => { maxSide = Number(el.res.value); pref.set('res', maxSide); };
+/** next lower resolution than the current one, or null at the lowest (used by the gallery's "too slow" panel) */
+function lowerResolution() {
+  const o = CONFIG.resolutionOptions, i = o.indexOf(maxSide), next = o[i + 1];
+  if (next === undefined) return null;
+  maxSide = next; pref.set('res', maxSide); renderResolutionOptions();
+  return maxSide;
+}
 function renderExposureOptions() {
   const v = el.exp.value || 'auto';
   el.exp.innerHTML = `<option value="auto">${t('cam.expAuto')}</option>` +
@@ -214,7 +249,7 @@ function renderExposureOptions() {
 }
 el.exp.onchange = async () => {
   try { await setExposure(stream, el.exp.value === 'auto' ? null : Number(el.exp.value)); }
-  catch (_) { el.exp.value = 'auto'; el.expRow.hidden = true; el.expTip.hidden = false; }
+  catch (_) { el.exp.value = 'auto'; el.exp.hidden = true; el.expNa.hidden = false; }
 };
 
 // ---------- live preview size ----------
@@ -350,8 +385,7 @@ el.rec.onclick = async () => {
   }
   if (countdownS > 0) {
     if (audio) {                   // beeps on the audio clock: warning 1 s before the end, final at the end
-      if (countdownS >= 2) cancelBeeps.push(beep(countdownS - 1, { freq: 880, dur: 0.12 }));
-      cancelBeeps.push(beep(countdownS, { freq: 1320, dur: 0.35 }));
+      cancelBeeps.push(beep(countdownS, { freq: 1320, dur: 0.3 }));   // the start beep, when the countdown ends
     }
     el.rec.classList.add('on'); el.rec.setAttribute('aria-label', t('cam.cancelCd'));
     setHud('cam.countdown');
@@ -359,7 +393,7 @@ el.rec.onclick = async () => {
     renderCameraControls();
     return;
   }
-  if (audio) beep(0, { freq: 1320, dur: 0.25 });     // recording starts now
+  if (audio) beep(0, { freq: 1320, dur: 0.3 });      // recording starts now
   beginRecording();
 };
 
@@ -371,7 +405,7 @@ function beginRecording() {
   const vr = document.getElementById('cam-view').getBoundingClientRect();
   const vis = zoomMode() === 'crop' ? visibleFraction(vr.width, vr.height, el.video.videoWidth, el.video.videoHeight, cropZoom) : null;
   const crop = vis && (vis.fw < 1 || vis.fh < 1) ? { ...vis, zoom: cropZoom } : null;
-  const ready = recorder.start({ crop, intervalMs, toleranceMs, source, camera: cameraInfo(stream), sensorTiltDeg: sensorTilt(), durationMs: durationS * 1000, maxRate });
+  const ready = recorder.start({ crop, intervalMs, toleranceMs, source, camera: cameraInfo(stream), sensorTiltDeg: sensorTilt(), durationMs: durationS * 1000, maxRate, maxSide });
   ready.then(() => store.requestPersistence(), () => {});   // a storage failure stops the recorder itself
   el.rec.classList.add('on'); el.rec.setAttribute('aria-label', t('cam.stop')); el.rec.disabled = false;
   el.back.hidden = true;
@@ -381,7 +415,6 @@ function beginRecording() {
 
 async function onRecStopped(session, err) {
   el.rec.classList.remove('on'); el.rec.setAttribute('aria-label', t('cam.start'));
-  if (session && session.stopReason === 'duration') beep(0, { freq: 660, dur: 0.3 });   // timer finished
   stopCamera();                       // release the camera as soon as recording ends
   await goGallery(err ? err.message : null);
 }
@@ -402,6 +435,8 @@ async function goGallery(notice) {
   el.cam.hidden = true;
   showGallery({
     session, frames, marks, setup, notice,
+    lowerResolution,
+    nextResolution: () => CONFIG.resolutionOptions[CONFIG.resolutionOptions.indexOf(maxSide) + 1],
     onAgain: () => {
       if (confirm(t('cam.confirmAgain'))) showCameraScreen();
     },
@@ -441,7 +476,8 @@ window.addEventListener('resize', () => { if (level.on) drawLevel(); });
 // ---------- language ----------
 function renderTexts() {
   applyStatic();
-  renderInterval(); renderCountdownOptions(); renderDurationOptions(); renderExposureOptions();
+  renderInterval(); renderCountdownOptions(); renderDurationOptions(); renderExposureOptions(); renderResolutionOptions();
+  if (cam && cam.iso) renderIsoOptions(cam.iso);
   el.state.textContent = t(hud.key, hud.p);
   el.rec.setAttribute('aria-label', t(countdown.state === 'counting' ? 'cam.cancelCd' : recorder.recording ? 'cam.stop' : 'cam.start'));
   const ver = document.getElementById('app-version'); if (ver) ver.textContent = t('cam.version') + ' ' + APP_VERSION;

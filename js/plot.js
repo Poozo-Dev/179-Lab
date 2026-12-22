@@ -116,7 +116,6 @@ function showChart(masses) {
   } else notes.push(t('p.noCm'));
   notes.push(t('p.lines'));
   notes.push(ser.unit === 'px' ? t('p.px') : t('p.units', { unit: t('u.' + ser.unit) }));
-  if (c.timingOk === false) notes.push(t('p.timing'));
   el.info.innerHTML = '';
   for (const t of notes) { const li = document.createElement('li'); li.textContent = t; el.info.append(li); }
 }

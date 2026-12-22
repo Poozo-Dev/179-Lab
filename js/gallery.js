@@ -50,10 +50,10 @@ export function hideGallery() { el.screen.hidden = true; closeViewer(true); hide
 
 let handlers = {};
 
-export function showGallery({ session, frames, marks, setup, notice, onAgain, onFinish }) {
+export function showGallery({ session, frames, marks, setup, notice, onAgain, onFinish, lowerResolution, nextResolution }) {
   const valid = new Set(frames.map((f) => f.index));
   state = { session, frames, marks: normalizeMarks(marks, valid), setup: setup || {}, perFrame: [], timingOk: true };
-  handlers = { notice, onAgain, onFinish };
+  handlers = { notice, onAgain, onFinish, lowerResolution, nextResolution };
   renderGallery(false);
 }
 
@@ -78,12 +78,13 @@ function renderGallery(keepScroll) {
   if (!keepScroll) window.scrollTo(0, 0);
 
   const q = assessQuality(frames, session.stats, { toleranceMs: session.toleranceMs, gapFactor: session.gapFactor, intervalMs: session.intervalMs });
-  const problems = [...q.problems];
-  const stopMsg = stopText(session.stopReason, session);
-  if (stopMsg) problems.unshift(stopMsg);
-  if (notice) problems.unshift(notice);
-  if (!frames.length) problems.unshift(t('g.noFrames'));
-  const ok = problems.length === 0;
+  // The panel shows only what went wrong with the recording itself. Timing details live in "Video information".
+  const problems = [];
+  if (notice) problems.push(notice);
+  const stopMsg = session.stopReason === 'overload' ? null : stopText(session.stopReason, session);
+  if (stopMsg) problems.push(stopMsg);
+  if (!frames.length) problems.push(t('g.noFrames'));
+  const overload = session.stopReason === 'overload';
 
   const when = new Date(session.createdAt).toLocaleString(getLang() === 'ru' ? 'ru-RU' : 'en-GB');
   const fpsMed = session.stats && session.stats.medianIntervalMs > 0 ? 1000 / session.stats.medianIntervalMs : 0;
@@ -91,22 +92,34 @@ function renderGallery(keepScroll) {
     : t('g.sub', { when, iv: formatSeconds(session.intervalMs), n: frames.length })) +
     (session.width ? ` · ${session.width}×${session.height}` : '');
 
-  el.quality.className = 'banner ' + (ok ? 'ok' : 'bad');
   el.quality.innerHTML = '';
-  const b = document.createElement('b');
-  b.textContent = ok
-    ? (session.maxRate ? t('g.passedMax', { med: session.stats ? session.stats.medianIntervalMs.toFixed(1) : '?' })
-      : t('g.passed', { tol: Math.round(session.toleranceMs * 10) / 10, worst: Math.round(q.worstDeviationMs) }))
-    : t('g.failed');
-  el.quality.append(b);
-  if (!ok) {
+  el.quality.hidden = !overload && !problems.length;
+  el.quality.className = 'banner bad';
+  if (overload) {
+    // the phone could not save the photos fast enough: say what happened, offer a lower resolution
+    const b = document.createElement('b'); b.textContent = t('ovl.title'); el.quality.append(b);
+    const p = document.createElement('p'); p.className = 'small';
+    const next = handlers.nextResolution ? handlers.nextResolution() : undefined;
+    p.textContent = t(next !== undefined ? 'ovl.text' : 'ovl.textLowest', { n: frames.length });
+    el.quality.append(p);
+    if (next !== undefined) {
+      const btn = document.createElement('button'); btn.className = 'btn primary'; btn.id = 'btn-lower-res';
+      btn.textContent = t('ovl.lower', { px: next });
+      btn.onclick = () => { if (handlers.lowerResolution() !== null) onAgain(); };
+      el.quality.append(btn);
+    }
+  }
+  if (problems.length) {
     const ul = document.createElement('ul');
     for (const p of problems) { const li = document.createElement('li'); li.textContent = p; ul.append(li); }
     el.quality.append(ul);
   }
 
   el.notes.innerHTML = '';
-  const notes = [...q.notes];
+  // timing in one short, calm line (details: the timing table)
+  const notes = [q.badCount > 0 ? t('n.timingOff', { bad: q.badCount, n: frames.length }) : frames.length ? t('n.timingOk') : null]
+    .filter(Boolean).concat(q.notes);
+  if (session.reduced) notes.push(t('n.reduced', { w: session.width, h: session.height, fw: session.reduced.fromW, fh: session.reduced.fromH }));
   const cam = session.camera;
   if (cam && cam.width) {
     notes.push(t('n.camMode', { w: cam.width, h: cam.height, fps: cam.frameRate ? Math.round(cam.frameRate) : 0,
@@ -125,9 +138,8 @@ function renderGallery(keepScroll) {
   frames.forEach((f, i) => {
     const url = URL.createObjectURL(new Blob([f.thumb], { type: 'image/jpeg' }));
     urls.push(url);
-    const flags = q.perFrame[i];
     const btn = document.createElement('button');
-    btn.className = 'tile' + (flags.length ? ' flag' : '');
+    btn.className = 'tile';
     btn.style.setProperty('--ar', `${f.width} / ${f.height}`);
     btn.setAttribute('aria-label', t('g.tileAria', { i: f.index + 1, t: formatSeconds(tShow(f.actualMs)) }));
     const img = document.createElement('img'); img.src = url; img.alt = '';
@@ -135,7 +147,6 @@ function renderGallery(keepScroll) {
     const a = document.createElement('span'); a.textContent = `#${f.index + 1}`;
     const ts = document.createElement('span'); ts.textContent = `${formatSeconds(tShow(f.actualMs))} ${t('u.s')}`;
     cap.append(a, ts);
-    if (flags.length) { const w = document.createElement('span'); w.className = 'w'; w.textContent = '⚠'; cap.append(w); }
     btn.append(img, cap);
     btn.addEventListener('click', () => openViewer(state.frames.indexOf(f)));
     el.grid.append(btn); tiles.push(btn);
@@ -148,7 +159,7 @@ function renderGallery(keepScroll) {
 
   el.again.onclick = onAgain;
   el.finish.onclick = onFinish;
-  state.perFrame = q.perFrame; state.timingOk = ok;
+  state.perFrame = q.perFrame; state.timingOk = q.badCount === 0;
   refreshMeasurements();
 }
 
@@ -384,8 +395,7 @@ async function show(i) {
   const f = frames[i], token = ++V.token;
   el.title.textContent = t('v.title', { i: f.index + 1, k: i + 1, n: frames.length });
   el.line.textContent = t('v.line', { t: formatSeconds(tShow(f.actualMs)), target: formatSeconds(tShow(f.targetMs)), dev: formatSigned(f.deviationMs) });
-  const fl = (state.perFrame && state.perFrame[i]) || [];
-  el.warn.textContent = fl.length ? '⚠ ' + fl.map(flagText).join('; ') : '';
+  el.warn.textContent = '';                                         // timing details: the timing table only
   el.prev.disabled = i === 0; el.next.disabled = i === frames.length - 1;
   updateTools(); renderMarks();
   try {
@@ -410,8 +420,11 @@ const go = (d) => show(V.i + d);   // zoom/pan is kept when stepping, to compare
 function resetView() { V.scale = 1; V.tx = 0; V.ty = 0; applyView(); }
 function applyView() {
   const v = view(), fit = fitScale(v);
-  const mx = Math.max(0, (V.nat.w * fit * V.scale - v.sw) / 2);
-  const my = Math.max(0, (V.nat.h * fit * V.scale - v.sh) / 2);
+  // When zoomed in, the photo may be moved past its edge (black beyond it), so any point of it, also one at
+  // the very edge, can be brought to the middle of the screen. At "fit" size it stays centred.
+  const zoomed = V.scale > 1.01;
+  const mx = zoomed ? V.nat.w * fit * V.scale / 2 : Math.max(0, (V.nat.w * fit * V.scale - v.sw) / 2);
+  const my = zoomed ? V.nat.h * fit * V.scale / 2 : Math.max(0, (V.nat.h * fit * V.scale - v.sh) / 2);
   V.tx = Math.min(mx, Math.max(-mx, V.tx));
   V.ty = Math.min(my, Math.max(-my, V.ty));
   el.img.style.transform = `translate(${V.tx}px, ${V.ty}px) scale(${V.scale})`;
@@ -534,12 +547,12 @@ function renderMarks() {
 }
 
 // ---------- magnifier ----------
-const LOUPE = 132;
+const LOUPE = 150;                                               // +13 %: a bit more context around the spot
 function drawLoupe(sx, sy, p) {
   const c = el.loupe, dpr = window.devicePixelRatio || 1, v = view();
-  if (c.width !== LOUPE * dpr) { c.width = c.height = LOUPE * dpr; c.style.width = c.style.height = LOUPE + 'px'; }
+  if (c.width !== LOUPE * dpr || c.style.width !== LOUPE + 'px') { c.width = c.height = LOUPE * dpr; c.style.width = c.style.height = LOUPE + 'px'; }
   const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const k = V.scale * fitScale(v), z = Math.max(4 * k, 2);      // loupe pixels per image pixel
+  const k = V.scale * fitScale(v), z = Math.max(3.4 * k, 1.7);  // loupe pixels per image pixel (15 % weaker than before)
   const half = LOUPE / 2 / z;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, LOUPE, LOUPE);
   ctx.imageSmoothingEnabled = z < 4;

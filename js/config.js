@@ -1,7 +1,7 @@
 // config.js — the only place a teacher/developer needs to touch to change behaviour.
 import { DEFAULTS } from './timing.js';
 
-export const APP_VERSION = '1.11.0 (2026-12-17)';   // shown under "Settings"; bump when deploying
+export const APP_VERSION = '1.12.0 (2026-12-22)';   // shown under "Settings"; bump when deploying
 
 export const CONFIG = {
   ...DEFAULTS,                       // intervalMs, toleranceMs, gapFactor, maxFrames (see timing.js)
@@ -18,6 +18,8 @@ export const CONFIG = {
   durationOptionsS: [0, 1, 2, 3, 5, 10],   // automatic stop after this recording time; 0 = stop by hand
   // Short exposure choices offered when the camera supports manual exposure (seconds)
   exposureOptionsS: [1 / 250, 1 / 500, 1 / 1000],
+  isoOptions: [100, 200, 400, 800, 1600, 3200],   // offered when the camera reports an ISO range
+  resolutionOptions: [0, 1280, 960, 640],          // longest side of saved photos; 0 = full camera resolution
   cropZoomMax: 4,                    // digital crop zoom range (used when the browser has no native camera zoom)
   levelToleranceDeg: 1,              // level overlay turns green within this angle
   thumbWidth: 320,

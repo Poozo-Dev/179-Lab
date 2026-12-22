@@ -313,3 +313,16 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* no extra f
 .err-box p { margin: 0; }
 .custom.inactive { opacity: .45; }
 @media (max-width: 359px) { .controls .lbl-interval { display: none; } .controls .custom input { width: 48px; } }   /* chips say it */
+
+/* ---- v1.12 camera screen: status pills on a solid strip above the picture, settings rows ---- */
+.hud.topbar { position: static; flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+  padding: calc(var(--safe-t) + 4px) 8px 4px; background: #000; pointer-events: auto; }
+.hud.topbar .pill { background: #161c24; color: var(--text); }
+.hud.topbar #hud-rate { margin-left: auto; color: var(--muted); }
+.hud.topbar .back { margin-left: 0; }
+.hud.topbar #hud-state { flex: 0 1 auto; min-width: 0; }
+.set-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; font-size: 14px; }
+.set-row > span:first-child { min-width: 92px; color: var(--muted); }
+/* iPhone home-screen app: fixed full-screen layers come out shorter than the screen (WebKit bug), leaving a black
+   strip at the bottom. main.js measures the real height into --app-h (only there); elsewhere nothing changes. */
+html.ios-app #screen-camera, html.ios-app #viewer { height: var(--app-h, 100%); bottom: auto; }
