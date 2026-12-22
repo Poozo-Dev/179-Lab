@@ -339,3 +339,12 @@ html.ios-app #screen-camera, html.ios-app #viewer { height: var(--app-h, 100%); 
   .hud.topbar .pill { background: rgba(0,0,0,.6); }
   .hud.topbar .back { pointer-events: auto; }
 }
+/* very narrow screens (Android text/display zoom): keep each control row on one line */
+@media (max-width: 359px) {
+  .controls .chip { padding: 0 7px; font-size: 13px; min-width: 0; }
+  .controls .chips { gap: 4px; }
+  .controls .row { gap: 4px; }
+  .controls .lbl { font-size: 12px; gap: 3px; }
+  .controls .sel { font-size: 13px; padding: 0 2px; max-width: 34vw; }
+  .controls .custom input { width: 44px; padding: 0 4px; }
+}
